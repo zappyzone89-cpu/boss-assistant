@@ -17,7 +17,13 @@ import java.util.function.IntConsumer;
 
 /** Encodes scenes and speech into an MP4 (H.264 + AAC) on the phone itself. */
 class VideoMaker {
-    private static final int FPS = 20, W = Scene.W, H = Scene.H;
+    private static final int FPS = 20;
+    private final int W, H;
+
+    VideoMaker(boolean hd) {
+        W = hd ? 720 : 480;
+        H = hd ? 1280 : 848;
+    }
 
     private static class Sample {
         final byte[] data;
@@ -39,7 +45,7 @@ class VideoMaker {
         int total = 0;
         for (int i = 0; i < frames.length; i++) {
             if (voices.get(i).rate != rate) throw new IOException("आवाज़ें मेल नहीं खा रहीं, दोबारा कोशिश करें");
-            frames[i] = (int) Math.ceil((voices.get(i).samples.length / (double) rate + 0.6) * FPS);
+            frames[i] = (int) Math.ceil((voices.get(i).samples.length / (double) rate + 0.08) * FPS);
             total += frames[i];
         }
         // one continuous track, each voice starting with its scene
@@ -59,7 +65,7 @@ class VideoMaker {
             muxer = new MediaMuxer(out.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, W > 480 ? 2_500_000 : 1_200_000);
             f.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
@@ -68,6 +74,7 @@ class VideoMaker {
 
             Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bmp);
+            canvas.scale(W / (float) Scene.W, H / (float) Scene.H);
             Scene scene = new Scene();
             int[] argb = new int[W * H];
             int n = 0;
@@ -76,7 +83,7 @@ class VideoMaker {
             for (int i = 0; i < frames.length; i++) {
                 short[] s = voices.get(i).samples;
                 for (int k = 0; k < frames[i]; k++) {
-                    scene.draw(canvas, theme < 0 ? i % 4 : theme, k / (float) FPS, loudness(s, k, rate), lines.get(i));
+                    scene.draw(canvas, theme, i, k / (float) FPS, frames[i] / (float) FPS, loudness(s, k, rate), lines.get(i));
                     bmp.getPixels(argb, 0, W, 0, 0, W, H);
                     int in;
                     while ((in = codec.dequeueInputBuffer(10000)) < 0) {
@@ -199,7 +206,7 @@ class VideoMaker {
     }
 
     /** ARGB to the encoder's YUV420 layout, respecting row and pixel strides. */
-    private static void fill(Image image, int[] argb) {
+    private void fill(Image image, int[] argb) {
         Image.Plane[] planes = image.getPlanes();
         ByteBuffer y = planes[0].getBuffer(), u = planes[1].getBuffer(), v = planes[2].getBuffer();
         int yRow = planes[0].getRowStride(), yPix = planes[0].getPixelStride();

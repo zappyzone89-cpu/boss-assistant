@@ -11,6 +11,15 @@ class Wav {
     int rate;
     short[] samples;
 
+    /** Cuts the silence the speech engine adds before and after a line. */
+    void trim() {
+        int a = 0, b = samples.length, keep = rate / 50;
+        while (a < b && Math.abs(samples[a]) < 400) a++;
+        while (b > a && Math.abs(samples[b - 1]) < 400) b--;
+        if (a == b) return;
+        samples = java.util.Arrays.copyOfRange(samples, Math.max(0, a - keep), Math.min(samples.length, b + keep));
+    }
+
     static Wav read(File f) throws IOException {
         byte[] b = Files.readAllBytes(f.toPath());
         if (b.length < 44) throw new IOException("आवाज़ की फ़ाइल खाली है");
