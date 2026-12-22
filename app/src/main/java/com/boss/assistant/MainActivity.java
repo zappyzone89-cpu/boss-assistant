@@ -7,6 +7,14 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.net.Uri;
+import android.provider.AlarmClock;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.widget.Button;
@@ -17,6 +25,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,7 +46,17 @@ public class MainActivity extends Activity {
         status.setTextSize(20);
         box.addView(status);
 
+        android.widget.ImageView banner = new android.widget.ImageView(this);
+        banner.setImageResource(R.drawable.banner);
+        banner.setAdjustViewBounds(true);
+        box.addView(banner, 0);
+
         button("🎤 बोलकर बताइए", this::listen);
+        EditText typed = new EditText(this);
+        typed.setHint("या यहाँ लिखिए: YouTube खोलो");
+        box.addView(typed);
+        button("▶ लिखा हुआ काम करो", () -> command(typed.getText().toString()));
+        button("🎬 वीडियो बनाओ", () -> startActivity(new Intent(this, VideoActivity.class)));
         button("🕐 टाइम बताओ", this::tellTime);
 
         task = new EditText(this);
@@ -52,7 +71,13 @@ public class MainActivity extends Activity {
             stopService(new Intent(this, AlarmService.class));
             refresh();
         });
-        button("नोटिफिकेशन की अनुमति दें", () -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        button("नोटिफिकेशन की अनुमति (वैकल्पिक)", () -> new android.app.AlertDialog.Builder(this)
+                .setTitle("नोटिफिकेशन पढ़ने की अनुमति")
+                .setMessage("बाकी सब सुविधाएँ इसके बिना भी चलती हैं।\n\nअगर स्विच धुंधला दिखे या 'Restricted setting' लिखा आए:\n1. 'ऐप की सेटिंग' खोलें\n2. ऊपर ⋮ दबाकर 'Allow restricted settings' चुनें\n3. वापस आकर अनुमति दें")
+                .setPositiveButton("अनुमति दें", (d, w) -> open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
+                .setNeutralButton("ऐप की सेटिंग", (d, w) -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + getPackageName()))))
+                .show());
 
         toggle("नोटिफिकेशन बोलकर बताओ", "read", true);
         toggle("मैसेज का टेक्स्ट भी पढ़ो", "body", false);
@@ -121,22 +146,95 @@ public class MainActivity extends Activity {
         if (r != null && !r.isEmpty()) command(r.get(0));
     }
 
-    /** Understands "सुबह 5 बजे उठाना", "शाम 6:30 बजे ..." and "टाइम बताओ". */
+    /** Simple keyword commands in Hindi or English. */
     private void command(String said) {
-        Matcher m = Pattern.compile("(\\d{1,2})(?::(\\d{2}))?\\s*बजे").matcher(said);
-        if (m.find()) {
-            int h = Integer.parseInt(m.group(1));
-            int min = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
-            if (h < 24 && min < 60) {
-                boolean pm = said.contains("शाम") || said.contains("दोपहर") || said.contains("रात") || said.contains("p.m");
-                if (pm && h < 12 && !(said.contains("रात") && h < 4)) h += 12;
-                if (h == 12 && said.contains("रात")) h = 0;
-                setAlarm(h, min, said);
-                return;
+        String s = said.toLowerCase(Locale.ROOT).trim();
+        if (s.isEmpty()) return;
+        Matcher timer = Pattern.compile("(\\d{1,4})\\s*(मिनट|सेकंड|सेकेंड|minute|second)").matcher(s);
+        Matcher clock = Pattern.compile("(\\d{1,2})(?::(\\d{2}))?\\s*बजे").matcher(s);
+        Matcher phone = Pattern.compile("\\+?\\d[\\d ]{5,}\\d").matcher(s);
+        if (has(s, "वीडियो बना", "video bana", "make video")) {
+            startActivity(new Intent(this, VideoActivity.class));
+        } else if (has(s, "टॉर्च", "torch", "flashlight", "फ्लैशलाइट")) {
+            torch(!has(s, "बंद", "off", "band"));
+        } else if (has(s, "टाइमर", "timer") && timer.find()) {
+            int n = Integer.parseInt(timer.group(1));
+            boolean minutes = timer.group(2).startsWith("मि") || timer.group(2).startsWith("min");
+            open(new Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, minutes ? n * 60 : n)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, false));
+        } else if (has(s, "उठा", "अलार्म", "alarm") && clock.find()) {
+            int h = Integer.parseInt(clock.group(1));
+            int min = clock.group(2) == null ? 0 : Integer.parseInt(clock.group(2));
+            if (h > 23 || min > 59) return;
+            if (has(s, "शाम", "दोपहर") && h < 12) h += 12;
+            if (s.contains("रात")) {
+                if (h == 12) h = 0;
+                else if (h >= 6 && h < 12) h += 12;
             }
+            setAlarm(h, min, said);
+        } else if (has(s, "कॉल", "फोन लगा", "फ़ोन लगा", "call") && phone.find()) {
+            open(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + phone.group().replace(" ", ""))));
+        } else if (has(s, "सर्च", "खोजो", "search")) {
+            String q = s.replaceAll("(youtube|यूट्यूब|google|गूगल) (पर|पे|में)", "")
+                    .replaceAll("सर्च करो|सर्च|खोजो|search", "").trim();
+            String base = has(s, "youtube", "यूट्यूब")
+                    ? "https://www.youtube.com/results?search_query=" : "https://www.google.com/search?q=";
+            open(new Intent(Intent.ACTION_VIEW, Uri.parse(base + Uri.encode(q))));
+        } else if (has(s, "खोलो", "खोल दो", "ओपन", "open", "kholo")) {
+            openApp(s.replaceAll("खोल दो|खोलो|ओपन करो|ओपन|open|kholo", "").trim());
+        } else if (has(s, "टाइम", "समय", "कितने बजे", "time")) {
+            tellTime();
+        } else {
+            speaker.say("बॉस, यह काम अभी मुझे नहीं आता।");
         }
-        if (said.contains("टाइम") || said.contains("समय") || said.contains("कितने बजे")) tellTime();
-        else speaker.say("बॉस, यह काम अभी मुझे नहीं आता।");
+    }
+
+    private static boolean has(String s, String... words) {
+        for (String w : words) if (s.contains(w)) return true;
+        return false;
+    }
+
+    private void open(Intent i) {
+        try {
+            startActivity(i);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            speaker.say("बॉस, यह इस फ़ोन में नहीं खुल पाया।");
+        }
+    }
+
+    private void torch(boolean on) {
+        CameraManager cm = getSystemService(CameraManager.class);
+        try {
+            for (String id : cm.getCameraIdList()) {
+                if (Boolean.TRUE.equals(cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
+                    cm.setTorchMode(id, on);
+                    return;
+                }
+            }
+        } catch (CameraAccessException | IllegalArgumentException e) {
+            speaker.say("बॉस, टॉर्च चालू नहीं हो पाई।");
+        }
+    }
+
+    private void openApp(String name) {
+        String[][] alias = {{"यूट्यूब", "youtube"}, {"व्हाट्सएप", "whatsapp"}, {"व्हाट्सऐप", "whatsapp"}, {"वॉट्सऐप", "whatsapp"},
+                {"इंस्टाग्राम", "instagram"}, {"फेसबुक", "facebook"}, {"फ़ेसबुक", "facebook"}, {"क्रोम", "chrome"},
+                {"कैमरा", "camera"}, {"सेटिंग", "settings"}, {"फोटो", "photos"}, {"गैलरी", "gallery"}};
+        for (String[] a : alias) if (name.contains(a[0])) name = a[1];
+        if (name.equals("settings")) { open(new Intent(Settings.ACTION_SETTINGS)); return; }
+        if (name.equals("camera")) { open(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)); return; }
+        PackageManager pm = getPackageManager();
+        String want = name.replace(" ", "");
+        String found = null;
+        for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            String label = r.loadLabel(pm).toString().toLowerCase(Locale.ROOT).replace(" ", "");
+            if (label.equals(want)) { found = r.activityInfo.packageName; break; }
+            if (!want.isEmpty() && label.contains(want)) found = r.activityInfo.packageName;
+        }
+        Intent launch = found == null ? null : pm.getLaunchIntentForPackage(found);
+        if (launch != null) open(launch);
+        else speaker.say("बॉस, " + name + " ऐप नहीं मिली।");
     }
 
     @Override protected void onDestroy() {
