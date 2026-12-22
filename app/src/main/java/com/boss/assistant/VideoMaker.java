@@ -59,7 +59,7 @@ class VideoMaker {
             muxer = new MediaMuxer(out.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H);
             f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            f.setInteger(MediaFormat.KEY_BIT_RATE, 1_500_000);
+            f.setInteger(MediaFormat.KEY_BIT_RATE, 1_000_000);
             f.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
             f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
@@ -159,7 +159,7 @@ class VideoMaker {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int pos = 0;
             boolean sentEnd = false;
-            long deadline = System.currentTimeMillis() + 60000;
+            long deadline = System.currentTimeMillis() + 30000; // no-progress limit
             while (true) {
                 if (System.currentTimeMillis() > deadline) throw new IOException("ऑडियो एनकोडर अटक गया");
                 if (!sentEnd) {
@@ -179,6 +179,7 @@ class VideoMaker {
                 if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     audioFormat = codec.getOutputFormat();
                 } else if (out >= 0) {
+                    deadline = System.currentTimeMillis() + 30000;
                     if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                         byte[] data = new byte[info.size];
                         ByteBuffer b = codec.getOutputBuffer(out);

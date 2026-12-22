@@ -131,8 +131,8 @@ public class VideoActivity extends Activity {
         for (String s : script.getText().toString().split("\n")) {
             if (!s.trim().isEmpty()) lines.add(s.trim());
         }
-        if (lines.isEmpty() || lines.size() > 20) {
-            status.setText("1 से 20 लाइन लिखें।");
+        if (lines.isEmpty() || lines.size() > 150) {
+            status.setText("1 से 150 लाइन लिखें।");
             return;
         }
         for (String s : lines) {
@@ -154,6 +154,7 @@ public class VideoActivity extends Activity {
     private void work(List<String> lines, int theme) {
         try {
             List<Wav> wavs = new ArrayList<>();
+            double seconds = 0;
             for (int i = 0; i < lines.size(); i++) {
                 File f = new File(getCacheDir(), "line" + i + ".wav");
                 f.delete();
@@ -163,8 +164,12 @@ public class VideoActivity extends Activity {
                         || !waiting.await(40, TimeUnit.SECONDS) || failed) {
                     throw new IOException("आवाज़ नहीं बन पाई। इंटरनेट देखें या दूसरी आवाज़ चुनें।");
                 }
-                wavs.add(Wav.read(f));
+                Wav w = Wav.read(f);
                 f.delete();
+                wavs.add(w);
+                seconds += w.samples.length / (double) w.rate + 0.65;
+                if (seconds > 600) throw new IOException("वीडियो 10 मिनट से लंबा हो रहा है, कुछ लाइनें हटाएँ।");
+                show("आवाज़ बन रही है… " + (i + 1) + "/" + lines.size());
             }
             String name = "PersonalAssistant_" + System.currentTimeMillis() + ".mp4";
             File temp = new File(getCacheDir(), name);
